@@ -1,691 +1,544 @@
-/* =============================================
+/* ═══════════════════════════════════════════════
    IPA VOWELS — main.js
-   =============================================
-   Sections:
-   1. Constants: trapezoid coordinate system
-   2. Grid drawing
-   3. Vowel point rendering
-   4. Tongue SVG animation
-   5. Lip SVG animation
-   6. Detail panel population
-   7. Sidebar & nav
-   8. Audio
-   9. Init
-   ============================================= */
+   Handles: sidebar toggle, vowel click,
+            audio playback, tongue animation,
+            lip shape update, info panel
+   ═══════════════════════════════════════════════ */
 
-/* ═══════════════════════════════════════════
-   1. COORDINATE SYSTEM
-   ───────────────────────────────────────────
-   The IPA vowel trapezoid is a parallelogram-
-   like shape. We map it onto the SVG viewBox
-   (0 0 480 420).
+'use strict';
 
-   Five height rows (top→bottom):
-     Close (row 0)      y = 30
-     Close-mid (row 1)  y = 115
-     Mid (row 2)        y = 200
-     Open-mid (row 3)   y = 285
-     Open (row 4)       y = 375
+/* ──────────────────────────────────────────────
+   1. VOWEL DATA
+   Each entry defines:
+   - name      : Chinese name
+   - eng       : English name
+   - desc      : brief description
+   - rounded   : boolean
+   - tongue    : SVG path `d` for the tongue curve
+                 (sagittal view, 300×260 viewBox)
+   - tongueFill: SVG path `d` for tongue body fill
+   - lipRx/Ry  : mouth opening half-axes (cx=100, cy=130)
+   - teethVis  : teeth visibility (0–1)
+   - upperLip  : SVG path for upper lip
+   - lowerLip  : SVG path for lower lip
+   - audio     : filename in audio/ folder
+   ────────────────────────────────────────────── */
 
-   Three backness columns (left→right).
-   The left edge (Front) slants: top-left shifts
-   right compared to bottom-left because the
-   mouth narrows at the top front.
-     Front:   top x=100, bottom x=48
-     Central: top x=270, bottom x=262
-     Back:    top x=440, bottom x=456
-   ═══════════════════════════════════════════ */
+/* Tongue coordinate system (viewBox 300×260):
+   Palate arch: M 80,95 Q 120,70 165,72 Q 200,74 220,95 Q 235,112 238,135
+   Tongue tip starts near x=65, y≈175 (neutral)
 
-const ROWS = [
-  { name: "高 Close",       y: 30  },
-  { name: "半高 Close-mid", y: 115 },
-  { name: "中 Mid",         y: 200 },
-  { name: "半低 Open-mid",  y: 285 },
-  { name: "低 Open",        y: 375 },
-];
+   Heights map to y of tongue peak:
+     Close     → peak y ≈ 82   (very high, near palate)
+     Near-close→ peak y ≈ 95
+     Close-mid → peak y ≈ 110
+     Mid       → peak y ≈ 125
+     Open-mid  → peak y ≈ 140
+     Near-open → peak y ≈ 158
+     Open      → peak y ≈ 175  (low, flat)
 
-// x coordinate for each column at each row
-// Interpolated along the left and right edges
-const COLS = ["front", "central", "back"];
+   Front/Central/Back maps to x of tongue peak:
+     Front  → peak cx ≈ 160-170
+     Central→ peak cx ≈ 185-195
+     Back   → peak cx ≈ 210-225
+*/
 
-// Control points for the three vertical lines
-// (x at row 0 top, x at row 4 bottom)
-const COL_X = {
-  front:   { top: 100, bot: 48  },
-  central: { top: 270, bot: 262 },
-  back:    { top: 440, bot: 456 },
-};
-
-/** Get x coordinate for a column at a given row index (0–4) */
-function colX(colName, rowIdx) {
-  const { top, bot } = COL_X[colName];
-  const t = rowIdx / 4;
-  return top + (bot - top) * t;
-}
-
-/* ═══════════════════════════════════════════
-   2. DRAW GRID
-   ═══════════════════════════════════════════ */
-function drawGrid() {
-  const g = document.getElementById('svg-grid');
-  if (!g) return;
-
-  const ns = 'http://www.w3.org/2000/svg';
-
-  // Horizontal lines (one per row)
-  ROWS.forEach(row => {
-    const line = document.createElementNS(ns, 'line');
-    line.setAttribute('x1', colX('front',  ROWS.indexOf(row)));
-    line.setAttribute('y1', row.y);
-    line.setAttribute('x2', colX('back',   ROWS.indexOf(row)));
-    line.setAttribute('y2', row.y);
-    line.setAttribute('class', 'svg-grid-line');
-    g.appendChild(line);
-  });
-
-  // Vertical lines (one per column)
-  COLS.forEach(col => {
-    const line = document.createElementNS(ns, 'line');
-    line.setAttribute('x1', colX(col, 0));
-    line.setAttribute('y1', ROWS[0].y);
-    line.setAttribute('x2', colX(col, 4));
-    line.setAttribute('y2', ROWS[4].y);
-    line.setAttribute('class', 'svg-grid-line');
-    g.appendChild(line);
-  });
-
-  // Row labels (right of the grid, at back column)
-  ROWS.forEach((row, i) => {
-    const txt = document.createElementNS(ns, 'text');
-    txt.setAttribute('x', colX('back', i) + 10);
-    txt.setAttribute('y', row.y + 4);
-    txt.setAttribute('class', 'svg-row-label');
-    txt.setAttribute('text-anchor', 'start');
-    txt.textContent = row.name;
-    g.appendChild(txt);
-  });
-}
-
-/* ═══════════════════════════════════════════
-   3. RENDER VOWEL POINTS
-   ═══════════════════════════════════════════ */
-
-// Map height/backness string to row/col index
-const HEIGHT_TO_ROW = {
-  "close":     0, "高": 0,
-  "close-mid": 1, "半高": 1,
-  "mid":       2, "中": 2,
-  "open-mid":  3, "半低": 3,
-  "open":      4, "低": 4,
-};
-const BACKNESS_TO_COL = {
-  "front":   "front",   "前": "front",
-  "central": "central", "央": "central",
-  "back":    "back",    "後": "back",
-};
-
-let activeBtn = null;
-
-function renderVowelPoints() {
-  const g = document.getElementById('vowel-points');
-  if (!g || !IPA_VOWEL_DATA) return;
-
-  const ns = 'http://www.w3.org/2000/svg';
-
-  IPA_VOWEL_DATA.vowels.forEach(v => {
-    const rowIdx = HEIGHT_TO_ROW[v.height];
-    const col    = BACKNESS_TO_COL[v.backness];
-    if (rowIdx === undefined || !col) return;
-
-    const cx = colX(col, rowIdx);
-    const cy = ROWS[rowIdx].y;
-
-    // Offset: unrounded left, rounded right (small horizontal nudge)
-    const offsetX = v.rounded ? 12 : -12;
-    const finalX  = cx + offsetX;
-
-    // Color
-    const fillColor  = v.rounded ? 'var(--pt-rounded)' : 'var(--pt-unrounded)';
-    const textColor  = v.rounded ? 'var(--pt-rounded)' : 'var(--pt-unrounded)';
-
-    // Group (button)
-    const grp = document.createElementNS(ns, 'g');
-    grp.setAttribute('class', 'vowel-btn');
-    grp.setAttribute('role', 'button');
-    grp.setAttribute('tabindex', '0');
-    grp.setAttribute('aria-label', `${v.symbol} ${v.name}`);
-    grp.dataset.symbol = v.symbol;
-
-    // Invisible hit target
-    const hit = document.createElementNS(ns, 'circle');
-    hit.setAttribute('cx', finalX);
-    hit.setAttribute('cy', cy);
-    hit.setAttribute('r', '16');
-    hit.setAttribute('fill', 'transparent');
-    grp.appendChild(hit);
-
-    // Visible dot
-    const dot = document.createElementNS(ns, 'circle');
-    dot.setAttribute('cx', finalX);
-    dot.setAttribute('cy', cy);
-    dot.setAttribute('r', '4');
-    dot.setAttribute('fill', fillColor);
-    dot.setAttribute('opacity', '0.7');
-    grp.appendChild(dot);
-
-    // Symbol label
-    const txt = document.createElementNS(ns, 'text');
-    txt.setAttribute('x', finalX + (v.rounded ? 10 : -10));
-    txt.setAttribute('y', cy);
-    txt.setAttribute('text-anchor', v.rounded ? 'start' : 'end');
-    txt.setAttribute('fill', textColor);
-    txt.textContent = v.symbol;
-    grp.appendChild(txt);
-
-    // Events
-    grp.addEventListener('click',   () => selectVowel(v.symbol));
-    grp.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') selectVowel(v.symbol); });
-
-    g.appendChild(grp);
-  });
-}
-
-/* ═══════════════════════════════════════════
-   4. TONGUE ANIMATION
-   ───────────────────────────────────────────
-   The tongue SVG path is a filled shape.
-   We predefine control-point sets for each
-   height×backness combination and interpolate
-   with a CSS transition or Web Animations API.
-
-   Coordinate space: SVG viewBox 0 0 300 280
-   Oral cavity reference:
-     Upper boundary (palate): y≈22-80, x≈70-260
-     Lower jaw:                y≈200-260, x≈30-200
-     Front (teeth area):       x≈30-50
-     Back (velum area):        x≈195-215
-
-   Tongue body fills roughly between:
-     - root at lower-back: always near (190,230)
-     - body top: moves based on height (y) and
-       backness (x)
-     - tip: always near front (x≈60-75), y varies
-   ═══════════════════════════════════════════ */
-
-/**
- * Tongue shape control-points.
- * Each entry: { apex, body, root }
- *   apex  = { x, y }  — tongue tip/front
- *   peak  = { x, y }  — highest point of tongue body
- *   root  = { x, y }  — tongue root (mostly static)
- *
- * We build a smooth closed path from these.
- */
-const TONGUE_SHAPES = {
-  // ── HIGH ──────────────────────────────────
-  "close-front": {
-    apex: { x: 62, y: 130 },
-    peak: { x: 100, y: 38 },   // very high, front
-    root: { x: 190, y: 228 },
+const VOWEL_DATA = {
+  /* ── Close Front ── */
+  'i': {
+    name: '閉前展唇母音', eng: 'Close front unrounded',
+    desc: '舌位最高、最前，嘴唇展開。英語 "see" 的 /iː/。',
+    rounded: false,
+    tongue:     'M 65,178 Q 110,170 155,80  Q 168,72  178,80',
+    tongueFill: 'M 65,188 Q 110,180 155,88  Q 168,78  178,82 L 178,80 Q 168,72 155,80 Q 110,170 65,178 Z',
+    tipX: 65, tipY: 178,
+    lipRx: 38, lipRy: 6, teethVis: 0.9,
+    upperLip: 'M 62,125 Q 80,119 100,121 Q 120,119 138,125',
+    lowerLip: 'M 62,125 Q 80,132 100,133 Q 120,132 138,125',
+    audio: 'audio/i.mp3'
   },
-  "close-central": {
-    apex: { x: 62, y: 138 },
-    peak: { x: 155, y: 42 },   // high, central
-    root: { x: 192, y: 228 },
+  'y': {
+    name: '閉前圓唇母音', eng: 'Close front rounded',
+    desc: '舌位同 /i/，但嘴唇圓起。法語 "lune" 的 /y/。',
+    rounded: true,
+    tongue:     'M 65,178 Q 110,170 155,80  Q 168,72  178,80',
+    tongueFill: 'M 65,188 Q 110,180 155,88  Q 168,78  178,82 L 178,80 Q 168,72 155,80 Q 110,170 65,178 Z',
+    tipX: 65, tipY: 178,
+    lipRx: 16, lipRy: 14, teethVis: 0,
+    upperLip: 'M 84,118 Q 93,112 100,111 Q 107,112 116,118',
+    lowerLip: 'M 84,118 Q 93,125 100,127 Q 107,125 116,118',
+    audio: 'audio/y.mp3'
   },
-  "close-back": {
-    apex: { x: 62, y: 148 },
-    peak: { x: 205, y: 50 },   // high back — near velum
-    root: { x: 195, y: 228 },
-  },
-  // ── CLOSE-MID ─────────────────────────────
-  "close-mid-front": {
-    apex: { x: 62, y: 140 },
-    peak: { x: 108, y: 68 },
-    root: { x: 192, y: 228 },
-  },
-  "close-mid-central": {
-    apex: { x: 62, y: 145 },
-    peak: { x: 158, y: 72 },
-    root: { x: 192, y: 228 },
-  },
-  "close-mid-back": {
-    apex: { x: 62, y: 150 },
-    peak: { x: 205, y: 80 },
-    root: { x: 196, y: 228 },
-  },
-  // ── MID ───────────────────────────────────
-  "mid-front": {
-    apex: { x: 60, y: 150 },
-    peak: { x: 112, y: 98 },
-    root: { x: 190, y: 228 },
-  },
-  "mid-central": {
-    apex: { x: 60, y: 155 },
-    peak: { x: 160, y: 100 },
-    root: { x: 192, y: 230 },
-  },
-  "mid-back": {
-    apex: { x: 60, y: 158 },
-    peak: { x: 205, y: 108 },
-    root: { x: 196, y: 230 },
-  },
-  // ── OPEN-MID ──────────────────────────────
-  "open-mid-front": {
-    apex: { x: 58, y: 158 },
-    peak: { x: 115, y: 122 },
-    root: { x: 190, y: 232 },
-  },
-  "open-mid-central": {
-    apex: { x: 58, y: 162 },
-    peak: { x: 162, y: 128 },
-    root: { x: 192, y: 232 },
-  },
-  "open-mid-back": {
-    apex: { x: 58, y: 165 },
-    peak: { x: 205, y: 135 },
-    root: { x: 196, y: 232 },
-  },
-  // ── LOW / OPEN ────────────────────────────
-  "open-front": {
-    apex: { x: 55, y: 172 },
-    peak: { x: 118, y: 155 },   // low — tongue flat
-    root: { x: 192, y: 236 },
-  },
-  "open-central": {
-    apex: { x: 55, y: 174 },
-    peak: { x: 162, y: 158 },
-    root: { x: 192, y: 236 },
-  },
-  "open-back": {
-    apex: { x: 55, y: 176 },
-    peak: { x: 205, y: 162 },   // low back
-    root: { x: 196, y: 238 },
-  },
-};
 
-function tongueKey(height, backness) {
-  // normalise to English keys
-  const hMap = { "高":"close","半高":"close-mid","中":"mid","半低":"open-mid","低":"open" };
-  const bMap = { "前":"front","央":"central","後":"back" };
-  const h = hMap[height] || height;
-  const b = bMap[backness] || backness;
-  return `${h}-${b}`;
-}
+  /* ── Close Central ── */
+  'ɨ': {
+    name: '閉央展唇母音', eng: 'Close central unrounded',
+    desc: '舌位高、居中，嘴唇展開。羅馬尼亞語 "înainte" 的 /ɨ/。',
+    rounded: false,
+    tongue:     'M 65,178 Q 105,172 150,100 Q 178,78  198,85',
+    tongueFill: 'M 65,188 Q 105,182 150,108 Q 178,84  198,89 L 198,85 Q 178,78 150,100 Q 105,172 65,178 Z',
+    tipX: 65, tipY: 178,
+    lipRx: 35, lipRy: 7, teethVis: 0.7,
+    upperLip: 'M 65,124 Q 81,118 100,120 Q 119,118 135,124',
+    lowerLip: 'M 65,124 Q 81,133 100,134 Q 119,133 135,124',
+    audio: 'audio/ɨ.mp3'
+  },
+  'ʉ': {
+    name: '閉央圓唇母音', eng: 'Close central rounded',
+    desc: '舌位高、居中，嘴唇圓起。挪威語中出現。',
+    rounded: true,
+    tongue:     'M 65,178 Q 105,172 150,100 Q 178,78  198,85',
+    tongueFill: 'M 65,188 Q 105,182 150,108 Q 178,84  198,89 L 198,85 Q 178,78 150,100 Q 105,172 65,178 Z',
+    tipX: 65, tipY: 178,
+    lipRx: 18, lipRy: 15, teethVis: 0,
+    upperLip: 'M 82,117 Q 92,110 100,109 Q 108,110 118,117',
+    lowerLip: 'M 82,117 Q 92,126 100,128 Q 108,126 118,117',
+    audio: 'audio/ʉ.mp3'
+  },
 
-/**
- * Build the tongue SVG path string from control points.
- * Creates a smooth organic shape:
- *  - starts at root
- *  - curves along the floor of mouth to the tip
- *  - arcs over the tongue top via peak
- *  - returns to root
- */
-function buildTonguePath(shape) {
-  const { apex, peak, root } = shape;
+  /* ── Close Back ── */
+  'ɯ': {
+    name: '閉後展唇母音', eng: 'Close back unrounded',
+    desc: '舌位高、最後，嘴唇展開。土耳其語 "kız" 的 /ɯ/。',
+    rounded: false,
+    tongue:     'M 65,178 Q 100,175 140,115 Q 168,95  215,83',
+    tongueFill: 'M 65,188 Q 100,185 140,123 Q 168,101 215,89 L 215,83 Q 168,95 140,115 Q 100,175 65,178 Z',
+    tipX: 65, tipY: 178,
+    lipRx: 36, lipRy: 7, teethVis: 0.6,
+    upperLip: 'M 64,124 Q 80,118 100,120 Q 120,118 136,124',
+    lowerLip: 'M 64,124 Q 80,133 100,135 Q 120,133 136,124',
+    audio: 'audio/ɯ.mp3'
+  },
+  'u': {
+    name: '閉後圓唇母音', eng: 'Close back rounded',
+    desc: '舌位高、最後，嘴唇圓起。英語 "boot" 的 /uː/。',
+    rounded: true,
+    tongue:     'M 65,178 Q 100,175 140,115 Q 168,95  215,83',
+    tongueFill: 'M 65,188 Q 100,185 140,123 Q 168,101 215,89 L 215,83 Q 168,95 140,115 Q 100,175 65,178 Z',
+    tipX: 65, tipY: 178,
+    lipRx: 14, lipRy: 14, teethVis: 0,
+    upperLip: 'M 86,117 Q 94,109 100,108 Q 106,109 114,117',
+    lowerLip: 'M 86,117 Q 94,128 100,130 Q 106,128 114,117',
+    audio: 'audio/u.mp3'
+  },
 
-  // Floor: root → along jaw → tip (low, flat)
-  const floor1x = (root.x + apex.x) * 0.6;
-  const floor1y = Math.max(root.y, apex.y) + 18;
-  const floor2x = apex.x + 5;
-  const floor2y = apex.y + 22;
+  /* ── Near-close ── */
+  'ɪ': {
+    name: '次閉次前展唇母音', eng: 'Near-close near-front unrounded',
+    desc: '比 /i/ 稍低稍後。英語 "kit" 的 /ɪ/。',
+    rounded: false,
+    tongue:     'M 65,178 Q 108,173 155,93  Q 168,83  180,90',
+    tongueFill: 'M 65,188 Q 108,183 155,101 Q 168,89  180,94 L 180,90 Q 168,83 155,93 Q 108,173 65,178 Z',
+    tipX: 65, tipY: 178,
+    lipRx: 37, lipRy: 7, teethVis: 0.8,
+    upperLip: 'M 63,124 Q 80,118 100,120 Q 120,118 137,124',
+    lowerLip: 'M 63,124 Q 80,133 100,134 Q 120,133 137,124',
+    audio: 'audio/ɪ.mp3'
+  },
+  'ʏ': {
+    name: '次閉次前圓唇母音', eng: 'Near-close near-front rounded',
+    desc: '比 /y/ 稍低。瑞典語中出現。',
+    rounded: true,
+    tongue:     'M 65,178 Q 108,173 155,93  Q 168,83  180,90',
+    tongueFill: 'M 65,188 Q 108,183 155,101 Q 168,89  180,94 L 180,90 Q 168,83 155,93 Q 108,173 65,178 Z',
+    tipX: 65, tipY: 178,
+    lipRx: 17, lipRy: 14, teethVis: 0,
+    upperLip: 'M 83,118 Q 93,111 100,110 Q 107,111 117,118',
+    lowerLip: 'M 83,118 Q 93,126 100,128 Q 107,126 117,118',
+    audio: 'audio/ʏ.mp3'
+  },
+  'ʊ': {
+    name: '次閉次後圓唇母音', eng: 'Near-close near-back rounded',
+    desc: '比 /u/ 稍低稍前。英語 "foot" 的 /ʊ/。',
+    rounded: true,
+    tongue:     'M 65,178 Q 100,175 142,108 Q 170,90  215,90',
+    tongueFill: 'M 65,188 Q 100,185 142,116 Q 170,96  215,96 L 215,90 Q 170,90 142,108 Q 100,175 65,178 Z',
+    tipX: 65, tipY: 178,
+    lipRx: 16, lipRy: 14, teethVis: 0,
+    upperLip: 'M 84,118 Q 93,111 100,110 Q 107,111 116,118',
+    lowerLip: 'M 84,118 Q 93,126 100,128 Q 107,126 116,118',
+    audio: 'audio/ʊ.mp3'
+  },
 
-  // Dorsum (top of tongue): apex → peak → root
-  const dors1x = (apex.x + peak.x) * 0.45;
-  const dors1y = (apex.y + peak.y) * 0.45;
-  const dors2x = (peak.x + root.x) * 0.58;
-  const dors2y = (peak.y + root.y) * 0.52;
+  /* ── Close-mid ── */
+  'e': {
+    name: '半閉前展唇母音', eng: 'Close-mid front unrounded',
+    desc: '舌位中高、偏前，嘴唇展開。法語 "été" 的 /e/。',
+    rounded: false,
+    tongue:     'M 65,178 Q 108,173 153,108 Q 165,98  175,105',
+    tongueFill: 'M 65,188 Q 108,183 153,116 Q 165,104 175,109 L 175,105 Q 165,98 153,108 Q 108,173 65,178 Z',
+    tipX: 65, tipY: 178,
+    lipRx: 36, lipRy: 9, teethVis: 0.7,
+    upperLip: 'M 64,123 Q 80,116 100,118 Q 120,116 136,123',
+    lowerLip: 'M 64,123 Q 80,134 100,136 Q 120,134 136,123',
+    audio: 'audio/e.mp3'
+  },
+  'ø': {
+    name: '半閉前圓唇母音', eng: 'Close-mid front rounded',
+    desc: '舌位同 /e/，嘴唇圓起。法語 "feu" 的 /ø/。',
+    rounded: true,
+    tongue:     'M 65,178 Q 108,173 153,108 Q 165,98  175,105',
+    tongueFill: 'M 65,188 Q 108,183 153,116 Q 165,104 175,109 L 175,105 Q 165,98 153,108 Q 108,173 65,178 Z',
+    tipX: 65, tipY: 178,
+    lipRx: 19, lipRy: 16, teethVis: 0,
+    upperLip: 'M 81,116 Q 91,108 100,107 Q 109,108 119,116',
+    lowerLip: 'M 81,116 Q 91,127 100,129 Q 109,127 119,116',
+    audio: 'audio/ø.mp3'
+  },
+  'ɘ': {
+    name: '半閉央展唇母音', eng: 'Close-mid central unrounded',
+    desc: '舌位中高、居中，嘴唇展開。',
+    rounded: false,
+    tongue:     'M 65,178 Q 105,174 148,115 Q 172,100 195,107',
+    tongueFill: 'M 65,188 Q 105,184 148,123 Q 172,106 195,113 L 195,107 Q 172,100 148,115 Q 105,174 65,178 Z',
+    tipX: 65, tipY: 178,
+    lipRx: 34, lipRy: 9, teethVis: 0.6,
+    upperLip: 'M 66,123 Q 81,116 100,118 Q 119,116 134,123',
+    lowerLip: 'M 66,123 Q 81,134 100,136 Q 119,134 134,123',
+    audio: 'audio/ɘ.mp3'
+  },
+  'ɵ': {
+    name: '半閉央圓唇母音', eng: 'Close-mid central rounded',
+    desc: '舌位中高、居中，嘴唇圓起。瑞典語中出現。',
+    rounded: true,
+    tongue:     'M 65,178 Q 105,174 148,115 Q 172,100 195,107',
+    tongueFill: 'M 65,188 Q 105,184 148,123 Q 172,106 195,113 L 195,107 Q 172,100 148,115 Q 105,174 65,178 Z',
+    tipX: 65, tipY: 178,
+    lipRx: 20, lipRy: 16, teethVis: 0,
+    upperLip: 'M 80,116 Q 91,108 100,107 Q 109,108 120,116',
+    lowerLip: 'M 80,116 Q 91,127 100,129 Q 109,127 120,116',
+    audio: 'audio/ɵ.mp3'
+  },
+  'ɤ': {
+    name: '半閉後展唇母音', eng: 'Close-mid back unrounded',
+    desc: '舌位中高、偏後，嘴唇展開。韓語 "으" (ㅡ) 的 /ɯ/ 接近此音。',
+    rounded: false,
+    tongue:     'M 65,178 Q 100,176 138,120 Q 165,103 212,100',
+    tongueFill: 'M 65,188 Q 100,186 138,128 Q 165,109 212,106 L 212,100 Q 165,103 138,120 Q 100,176 65,178 Z',
+    tipX: 65, tipY: 178,
+    lipRx: 34, lipRy: 9, teethVis: 0.5,
+    upperLip: 'M 66,123 Q 81,116 100,118 Q 119,116 134,123',
+    lowerLip: 'M 66,123 Q 81,134 100,136 Q 119,134 134,123',
+    audio: 'audio/ɤ.mp3'
+  },
+  'o': {
+    name: '半閉後圓唇母音', eng: 'Close-mid back rounded',
+    desc: '舌位中高、偏後，嘴唇圓起。西班牙語 "no" 的 /o/。',
+    rounded: true,
+    tongue:     'M 65,178 Q 100,176 138,120 Q 165,103 212,100',
+    tongueFill: 'M 65,188 Q 100,186 138,128 Q 165,109 212,106 L 212,100 Q 165,103 138,120 Q 100,176 65,178 Z',
+    tipX: 65, tipY: 178,
+    lipRx: 20, lipRy: 17, teethVis: 0,
+    upperLip: 'M 80,115 Q 91,107 100,106 Q 109,107 120,115',
+    lowerLip: 'M 80,115 Q 91,128 100,130 Q 109,128 120,115',
+    audio: 'audio/o.mp3'
+  },
 
-  return [
-    `M ${root.x} ${root.y}`,
-    `C ${floor1x} ${floor1y}, ${floor2x} ${floor2y}, ${apex.x} ${apex.y}`,
-    `C ${dors1x} ${dors1y}, ${dors1x} ${dors1y - 8}, ${peak.x} ${peak.y}`,
-    `C ${dors2x} ${dors2y - 5}, ${dors2x + 5} ${dors2y + 5}, ${root.x} ${root.y}`,
-    `Z`
-  ].join(' ');
-}
+  /* ── Mid ── */
+  'ə': {
+    name: '中央母音（央元音）', eng: 'Mid central',
+    desc: '舌位居中，嘴唇自然。英語 "about" 的弱讀 /ə/（schwa）。',
+    rounded: false,
+    tongue:     'M 65,178 Q 103,174 148,128 Q 172,115 195,120',
+    tongueFill: 'M 65,188 Q 103,184 148,136 Q 172,121 195,126 L 195,120 Q 172,115 148,128 Q 103,174 65,178 Z',
+    tipX: 65, tipY: 178,
+    lipRx: 30, lipRy: 11, teethVis: 0.4,
+    upperLip: 'M 70,122 Q 83,114 100,116 Q 117,114 130,122',
+    lowerLip: 'M 70,122 Q 83,135 100,137 Q 117,135 130,122',
+    audio: 'audio/ə.mp3'
+  },
 
-let currentTongueShape = null;
-const TONGUE_TRANSITION_MS = 420;
+  /* ── Open-mid ── */
+  'ɛ': {
+    name: '半開前展唇母音', eng: 'Open-mid front unrounded',
+    desc: '舌位中低、偏前，嘴唇展開。英語 "bed" 的 /ɛ/。',
+    rounded: false,
+    tongue:     'M 65,178 Q 108,174 152,135 Q 163,128 172,133',
+    tongueFill: 'M 65,188 Q 108,184 152,143 Q 163,134 172,137 L 172,133 Q 163,128 152,135 Q 108,174 65,178 Z',
+    tipX: 65, tipY: 178,
+    lipRx: 33, lipRy: 12, teethVis: 0.5,
+    upperLip: 'M 67,121 Q 81,113 100,115 Q 119,113 133,121',
+    lowerLip: 'M 67,121 Q 81,136 100,138 Q 119,136 133,121',
+    audio: 'audio/ɛ.mp3'
+  },
+  'œ': {
+    name: '半開前圓唇母音', eng: 'Open-mid front rounded',
+    desc: '舌位同 /ɛ/，嘴唇圓起。法語 "peur" 的 /œ/。',
+    rounded: true,
+    tongue:     'M 65,178 Q 108,174 152,135 Q 163,128 172,133',
+    tongueFill: 'M 65,188 Q 108,184 152,143 Q 163,134 172,137 L 172,133 Q 163,128 152,135 Q 108,174 65,178 Z',
+    tipX: 65, tipY: 178,
+    lipRx: 21, lipRy: 18, teethVis: 0,
+    upperLip: 'M 79,114 Q 91,105 100,104 Q 109,105 121,114',
+    lowerLip: 'M 79,114 Q 91,129 100,131 Q 109,129 121,114',
+    audio: 'audio/œ.mp3'
+  },
+  'ɜ': {
+    name: '半開央展唇母音', eng: 'Open-mid central unrounded',
+    desc: '舌位中低、居中，嘴唇展開。英語 "bird" 的 /ɜː/。',
+    rounded: false,
+    tongue:     'M 65,178 Q 103,175 145,140 Q 168,130 192,133',
+    tongueFill: 'M 65,188 Q 103,185 145,148 Q 168,136 192,139 L 192,133 Q 168,130 145,140 Q 103,175 65,178 Z',
+    tipX: 65, tipY: 178,
+    lipRx: 31, lipRy: 12, teethVis: 0.4,
+    upperLip: 'M 69,121 Q 82,113 100,115 Q 118,113 131,121',
+    lowerLip: 'M 69,121 Q 82,136 100,138 Q 118,136 131,121',
+    audio: 'audio/ɜ.mp3'
+  },
+  'ɞ': {
+    name: '半開央圓唇母音', eng: 'Open-mid central rounded',
+    desc: '舌位中低、居中，嘴唇圓起。',
+    rounded: true,
+    tongue:     'M 65,178 Q 103,175 145,140 Q 168,130 192,133',
+    tongueFill: 'M 65,188 Q 103,185 145,148 Q 168,136 192,139 L 192,133 Q 168,130 145,140 Q 103,175 65,178 Z',
+    tipX: 65, tipY: 178,
+    lipRx: 22, lipRy: 18, teethVis: 0,
+    upperLip: 'M 78,114 Q 91,105 100,104 Q 109,105 122,114',
+    lowerLip: 'M 78,114 Q 91,129 100,131 Q 109,129 122,114',
+    audio: 'audio/ɞ.mp3'
+  },
+  'ʌ': {
+    name: '半開後展唇母音', eng: 'Open-mid back unrounded',
+    desc: '舌位中低、偏後，嘴唇展開。英語 "strut" 的 /ʌ/。',
+    rounded: false,
+    tongue:     'M 65,178 Q 100,176 135,143 Q 160,133 208,128',
+    tongueFill: 'M 65,188 Q 100,186 135,151 Q 160,139 208,134 L 208,128 Q 160,133 135,143 Q 100,176 65,178 Z',
+    tipX: 65, tipY: 178,
+    lipRx: 31, lipRy: 12, teethVis: 0.4,
+    upperLip: 'M 69,121 Q 82,113 100,115 Q 118,113 131,121',
+    lowerLip: 'M 69,121 Q 82,136 100,138 Q 118,136 131,121',
+    audio: 'audio/ʌ.mp3'
+  },
+  'ɔ': {
+    name: '半開後圓唇母音', eng: 'Open-mid back rounded',
+    desc: '舌位中低、偏後，嘴唇圓起。英語 "thought" 的 /ɔː/。',
+    rounded: true,
+    tongue:     'M 65,178 Q 100,176 135,143 Q 160,133 208,128',
+    tongueFill: 'M 65,188 Q 100,186 135,151 Q 160,139 208,134 L 208,128 Q 160,133 135,143 Q 100,176 65,178 Z',
+    tipX: 65, tipY: 178,
+    lipRx: 23, lipRy: 19, teethVis: 0,
+    upperLip: 'M 77,113 Q 90,104 100,103 Q 110,104 123,113',
+    lowerLip: 'M 77,113 Q 90,130 100,132 Q 110,130 123,113',
+    audio: 'audio/ɔ.mp3'
+  },
 
-function animateTongue(height, backness) {
-  const key   = tongueKey(height, backness);
-  const shape = TONGUE_SHAPES[key];
-  if (!shape) return;
+  /* ── Near-open ── */
+  'æ': {
+    name: '次開前展唇母音', eng: 'Near-open front unrounded',
+    desc: '舌位較低、偏前，嘴唇展開。英語 "trap" 的 /æ/。',
+    rounded: false,
+    tongue:     'M 65,178 Q 105,176 148,158 Q 162,153 170,157',
+    tongueFill: 'M 65,188 Q 105,186 148,166 Q 162,159 170,161 L 170,157 Q 162,153 148,158 Q 105,176 65,178 Z',
+    tipX: 65, tipY: 178,
+    lipRx: 32, lipRy: 14, teethVis: 0.6,
+    upperLip: 'M 68,119 Q 81,110 100,112 Q 119,110 132,119',
+    lowerLip: 'M 68,119 Q 81,137 100,140 Q 119,137 132,119',
+    audio: 'audio/æ.mp3'
+  },
+  'ɐ': {
+    name: '次開央母音', eng: 'Near-open central',
+    desc: '舌位低、居中。德語 "besser" 弱讀的 /ɐ/。',
+    rounded: false,
+    tongue:     'M 65,178 Q 103,177 145,160 Q 168,155 192,158',
+    tongueFill: 'M 65,188 Q 103,187 145,168 Q 168,161 192,164 L 192,158 Q 168,155 145,160 Q 103,177 65,178 Z',
+    tipX: 65, tipY: 178,
+    lipRx: 30, lipRy: 14, teethVis: 0.5,
+    upperLip: 'M 70,119 Q 82,110 100,112 Q 118,110 130,119',
+    lowerLip: 'M 70,119 Q 82,137 100,140 Q 118,137 130,119',
+    audio: 'audio/ɐ.mp3'
+  },
 
-  const path  = document.getElementById('tongue-path');
-  const apex  = document.getElementById('tongue-apex');
-  const idle  = document.getElementById('tongue-idle');
-  if (!path) return;
-
-  // Hide idle text
-  if (idle) idle.setAttribute('opacity', '0');
-
-  // Show apex dot
-  if (apex) {
-    apex.setAttribute('cx', shape.apex.x);
-    apex.setAttribute('cy', shape.apex.y);
-    apex.setAttribute('opacity', '1');
+  /* ── Open ── */
+  'a': {
+    name: '開前展唇母音', eng: 'Open front unrounded',
+    desc: '舌位最低、偏前，嘴唇展開。西班牙語 "pa" 的 /a/。',
+    rounded: false,
+    tongue:     'M 65,180 Q 108,178 150,172 Q 165,170 173,172',
+    tongueFill: 'M 65,190 Q 108,188 150,180 Q 165,176 173,178 L 173,172 Q 165,170 150,172 Q 108,178 65,180 Z',
+    tipX: 65, tipY: 180,
+    lipRx: 30, lipRy: 16, teethVis: 0.8,
+    upperLip: 'M 70,117 Q 82,108 100,110 Q 118,108 130,117',
+    lowerLip: 'M 70,117 Q 82,140 100,143 Q 118,140 130,117',
+    audio: 'audio/a.mp3'
+  },
+  'ɶ': {
+    name: '開前圓唇母音', eng: 'Open front rounded',
+    desc: '舌位最低、偏前，嘴唇圓起。極少見。',
+    rounded: true,
+    tongue:     'M 65,180 Q 108,178 150,172 Q 165,170 173,172',
+    tongueFill: 'M 65,190 Q 108,188 150,180 Q 165,176 173,178 L 173,172 Q 165,170 150,172 Q 108,178 65,180 Z',
+    tipX: 65, tipY: 180,
+    lipRx: 24, lipRy: 20, teethVis: 0,
+    upperLip: 'M 76,111 Q 90,101 100,100 Q 110,101 124,111',
+    lowerLip: 'M 76,111 Q 90,132 100,135 Q 110,132 124,111',
+    audio: 'audio/ɶ.mp3'
+  },
+  'ä': {
+    name: '開央母音', eng: 'Open central unrounded',
+    desc: '舌位最低、居中，嘴唇展開。',
+    rounded: false,
+    tongue:     'M 65,180 Q 105,178 147,172 Q 170,170 192,172',
+    tongueFill: 'M 65,190 Q 105,188 147,180 Q 170,176 192,178 L 192,172 Q 170,170 147,172 Q 105,178 65,180 Z',
+    tipX: 65, tipY: 180,
+    lipRx: 29, lipRy: 16, teethVis: 0.7,
+    upperLip: 'M 71,117 Q 83,108 100,110 Q 117,108 129,117',
+    lowerLip: 'M 71,117 Q 83,140 100,143 Q 117,140 129,117',
+    audio: 'audio/ä.mp3'
+  },
+  'ɑ': {
+    name: '開後展唇母音', eng: 'Open back unrounded',
+    desc: '舌位最低、偏後，嘴唇展開。英語 "father" 的 /ɑː/。',
+    rounded: false,
+    tongue:     'M 65,180 Q 100,178 135,172 Q 160,168 208,165',
+    tongueFill: 'M 65,190 Q 100,188 135,180 Q 160,174 208,171 L 208,165 Q 160,168 135,172 Q 100,178 65,180 Z',
+    tipX: 65, tipY: 180,
+    lipRx: 29, lipRy: 16, teethVis: 0.7,
+    upperLip: 'M 71,117 Q 83,108 100,110 Q 117,108 129,117',
+    lowerLip: 'M 71,117 Q 83,140 100,143 Q 117,140 129,117',
+    audio: 'audio/ɑ.mp3'
+  },
+  'ɒ': {
+    name: '開後圓唇母音', eng: 'Open back rounded',
+    desc: '舌位最低、偏後，嘴唇圓起。英式英語 "lot" 的 /ɒ/。',
+    rounded: true,
+    tongue:     'M 65,180 Q 100,178 135,172 Q 160,168 208,165',
+    tongueFill: 'M 65,190 Q 100,188 135,180 Q 160,174 208,171 L 208,165 Q 160,168 135,172 Q 100,178 65,180 Z',
+    tipX: 65, tipY: 180,
+    lipRx: 25, lipRy: 21, teethVis: 0,
+    upperLip: 'M 75,110 Q 90,100 100,99 Q 110,100 125,110',
+    lowerLip: 'M 75,110 Q 90,133 100,136 Q 110,133 125,110',
+    audio: 'audio/ɒ.mp3'
   }
-
-  // If browser supports Web Animations, interpolate between paths
-  // Otherwise just set the path directly
-  if (currentTongueShape && typeof path.animate === 'function') {
-    const fromD = buildTonguePath(currentTongueShape);
-    const toD   = buildTonguePath(shape);
-    path.animate(
-      [{ d: fromD }, { d: toD }],
-      { duration: TONGUE_TRANSITION_MS, easing: 'cubic-bezier(0.4,0,0.2,1)', fill: 'forwards' }
-    ).onfinish = () => { path.setAttribute('d', toD); };
-  } else {
-    path.setAttribute('d', buildTonguePath(shape));
-  }
-
-  currentTongueShape = shape;
-}
-
-/* ═══════════════════════════════════════════
-   5. LIP ANIMATION
-   ───────────────────────────────────────────
-   SVG viewBox 0 0 200 160. Center at (100,90).
-   We define lip shapes for three states:
-     - spread (展唇):    wide, thin opening
-     - neutral (中性):   slight rounding
-     - rounded (圓唇):   round/puckered opening
-   Height affects the vertical opening size.
-   ═══════════════════════════════════════════ */
-
-/**
- * Generate lip paths based on:
- * @param {boolean} rounded
- * @param {number} openness  0.0 (closed/close) → 1.0 (open/low)
- */
-function buildLipPaths(rounded, openness) {
-  const cx = 100;
-  const cy = 90;          // vertical center of mouth
-
-  // Opening dimensions
-  const hOpen = rounded
-    ? 6  + openness * 14   // round: small-to-mid oval
-    : 3  + openness * 20;  // spread: thin slit to wide
-
-  const wOpen = rounded
-    ? 14 + openness * 12   // round: stays more circular
-    : 30 + openness * 30;  // spread: gets very wide
-
-  const topY    = cy - hOpen;
-  const botY    = cy + hOpen;
-  const leftX   = cx - wOpen;
-  const rightX  = cx + wOpen;
-
-  // Control-point depth for Bezier curves
-  const ctrlV = rounded ? hOpen * 0.6 : hOpen * 0.35;
-  const ctrlH = wOpen   * 0.55;
-
-  // Mouth opening (black void)
-  const opening = `
-    M ${leftX} ${cy}
-    C ${leftX+ctrlH} ${topY-ctrlV}, ${rightX-ctrlH} ${topY-ctrlV}, ${rightX} ${cy}
-    C ${rightX-ctrlH} ${botY+ctrlV}, ${leftX+ctrlH} ${botY+ctrlV}, ${leftX} ${cy}
-    Z
-  `;
-
-  // Lip thickness
-  const lipThick = rounded ? 10 : 6;
-  const lipCtrl  = rounded ? 14 : 8;
-
-  // Upper lip (the vermillion / visible red part above opening)
-  const ulTop = topY - lipThick - (rounded ? 6 : 2);
-  const upperLip = `
-    M ${leftX - 4} ${cy}
-    C ${leftX+ctrlH*0.9} ${topY - ctrlV*0.8},
-      ${rightX-ctrlH*0.9} ${topY - ctrlV*0.8},
-      ${rightX+4} ${cy}
-    C ${rightX - ctrlH*0.7} ${topY - lipCtrl},
-      ${cx+8} ${ulTop},
-      ${cx} ${ulTop - 3}
-    C ${cx-8} ${ulTop},
-      ${leftX + ctrlH*0.7} ${topY - lipCtrl},
-      ${leftX - 4} ${cy}
-    Z
-  `;
-
-  // Lower lip
-  const llBot = botY + lipThick + (rounded ? 5 : 2);
-  const lowerLip = `
-    M ${leftX - 4} ${cy}
-    C ${leftX+ctrlH*0.9} ${botY + ctrlV*0.8},
-      ${rightX-ctrlH*0.9} ${botY + ctrlV*0.8},
-      ${rightX+4} ${cy}
-    C ${rightX - ctrlH*0.7} ${botY + lipCtrl},
-      ${cx+6} ${llBot},
-      ${cx} ${llBot + 2}
-    C ${cx-6} ${llBot},
-      ${leftX + ctrlH*0.7} ${botY + lipCtrl},
-      ${leftX - 4} ${cy}
-    Z
-  `;
-
-  // Teeth (only visible when not too round and some openness)
-  const teethVis = openness > 0.15;
-  const teethH = Math.max(0, hOpen - 3);
-  const teethW = Math.min(wOpen - 8, wOpen * 0.7);
-
-  const teethUpper = teethVis ? `
-    M ${cx - teethW} ${cy - 2}
-    L ${cx + teethW} ${cy - 2}
-    L ${cx + teethW} ${topY + 2}
-    L ${cx - teethW} ${topY + 2}
-    Z
-  ` : '';
-
-  const teethLower = teethVis ? `
-    M ${cx - teethW} ${cy + 2}
-    L ${cx + teethW} ${cy + 2}
-    L ${cx + teethW} ${botY - 2}
-    L ${cx - teethW} ${botY - 2}
-    Z
-  ` : '';
-
-  return { opening, upperLip, lowerLip, teethUpper, teethLower };
-}
-
-const HEIGHT_TO_OPENNESS = {
-  "close": 0.05, "高": 0.05,
-  "close-mid": 0.28, "半高": 0.28,
-  "mid": 0.50, "中": 0.50,
-  "open-mid": 0.72, "半低": 0.72,
-  "open": 0.95, "低": 0.95,
 };
 
-function animateLips(rounded, height) {
-  const openness = HEIGHT_TO_OPENNESS[height] ?? 0.5;
-  const paths = buildLipPaths(rounded, openness);
+/* ──────────────────────────────────────────────
+   2. DOM REFERENCES
+   ────────────────────────────────────────────── */
+const sidebar        = document.getElementById('sidebar');
+const sidebarToggle  = document.getElementById('sidebar-toggle');
+const selectedSymbol = document.getElementById('selected-symbol');
+const selectedDetails= document.getElementById('selected-details');
+const audio          = document.getElementById('ipa-audio');
+const tonguePath     = document.getElementById('tongue-path');
+const tongueFill     = document.getElementById('tongue-fill');
+const tongueTip      = document.getElementById('tongue-tip');
+const upperLip       = document.getElementById('upper-lip');
+const lowerLip       = document.getElementById('lower-lip');
+const mouthBg        = document.getElementById('mouth-bg');
+const teethArea      = document.getElementById('teeth-area');
+const lipLabel       = document.getElementById('lip-label');
 
-  const idle = document.getElementById('lip-idle');
-  if (idle) idle.setAttribute('opacity', '0');
+/* ──────────────────────────────────────────────
+   3. SIDEBAR TOGGLE
+   ────────────────────────────────────────────── */
+sidebarToggle.addEventListener('click', () => {
+  sidebar.classList.toggle('collapsed');
+  sidebar.classList.toggle('open');
+});
 
-  setPath('mouth-opening', paths.opening);
-  setPath('upper-lip',     paths.upperLip);
-  setPath('lower-lip',     paths.lowerLip);
-  setPath('teeth-upper',   paths.teethUpper);
-  setPath('teeth-lower',   paths.teethLower);
+/* ──────────────────────────────────────────────
+   4. VOWEL CLICK HANDLER
+   ────────────────────────────────────────────── */
+let activeVowel = null;
 
-  // Lip tag text
-  const lipTag = document.getElementById('lip-tag');
-  if (lipTag) lipTag.textContent = rounded ? '圓唇 Rounded' : '展唇 Unrounded';
+document.getElementById('ipa-chart').addEventListener('click', (e) => {
+  const el = e.target.closest('.vowel');
+  if (!el) return;
+
+  const symbol = el.dataset.vowel;
+  const data = VOWEL_DATA[symbol];
+  if (!data) return;
+
+  // Deactivate previous
+  if (activeVowel) activeVowel.classList.remove('active');
+  el.classList.add('active');
+  activeVowel = el;
+
+  updateInfoPanel(symbol, data);
+  animateTongue(data);
+  animateLips(data);
+  playAudio(data.audio, symbol);
+});
+
+/* ──────────────────────────────────────────────
+   5. INFO PANEL UPDATE
+   ────────────────────────────────────────────── */
+function updateInfoPanel(symbol, data) {
+  selectedSymbol.textContent = symbol;
+  selectedDetails.innerHTML =
+    `<strong>${data.name}</strong><br>` +
+    `<em style="font-size:0.74rem;color:#1a4a6b">${data.eng}</em><br><br>` +
+    data.desc + `<br><br>` +
+    `<span style="color:#2d6e3e">` +
+    (data.rounded ? '⬤ 圓唇（Rounded）' : '◯ 展唇（Unrounded）') +
+    `</span>`;
 }
 
-function setPath(id, d) {
-  const el = document.getElementById(id);
-  if (el) el.setAttribute('d', d || '');
+/* ──────────────────────────────────────────────
+   6. TONGUE ANIMATION
+   ────────────────────────────────────────────── */
+function animateTongue(data) {
+  // Use CSS transition (set in stylesheet) — just update the `d` attribute
+  tonguePath.setAttribute('d', data.tongue);
+  tongueFill.setAttribute('d', data.tongueFill);
+  tongueTip.setAttribute('cx', data.tipX);
+  tongueTip.setAttribute('cy', data.tipY);
 }
 
-/* ═══════════════════════════════════════════
-   6. SELECT VOWEL — master handler
-   ═══════════════════════════════════════════ */
-function selectVowel(symbol) {
-  const vowel = IPA_VOWEL_DATA.vowels.find(v => v.symbol === symbol);
-  if (!vowel) return;
+/* ──────────────────────────────────────────────
+   7. LIP ANIMATION
+   ────────────────────────────────────────────── */
+function animateLips(data) {
+  // Mouth opening background
+  mouthBg.setAttribute('rx', data.lipRx);
+  mouthBg.setAttribute('ry', data.lipRy);
 
-  // Update active button
-  document.querySelectorAll('.vowel-btn').forEach(btn => {
-    btn.classList.toggle('active', btn.dataset.symbol === symbol);
-  });
+  // Teeth visibility
+  teethArea.setAttribute('rx', data.lipRx - 8);
+  teethArea.setAttribute('ry', Math.max(0, data.lipRy - 3));
+  teethArea.style.opacity = data.teethVis;
 
-  // Header
-  const hsSym  = document.getElementById('hs-sym');
-  const hsName = document.getElementById('hs-name');
-  if (hsSym)  hsSym.textContent  = vowel.symbol;
-  if (hsName) hsName.textContent = vowel.name;
+  // Lip paths
+  upperLip.setAttribute('d', data.upperLip);
+  lowerLip.setAttribute('d', data.lowerLip);
 
-  // Info strip
-  document.getElementById('vis-height-val').textContent   = vowel.height;
-  document.getElementById('vis-backness-val').textContent = vowel.backness;
-  document.getElementById('vis-rounding-val').textContent = vowel.rounded ? '圓唇' : '展唇';
-
-  // Animate tongue & lips
-  animateTongue(vowel.height, vowel.backness);
-  animateLips(vowel.rounded, vowel.height);
-
-  // Populate detail panel
-  populateDetail(vowel);
-
-  // Setup audio
-  const playBtn = document.getElementById('play-btn');
-  if (playBtn) {
-    playBtn.disabled = !vowel.audio;
-    playBtn.title    = vowel.audio ? '播放發音' : '音檔尚未提供';
-  }
-  setupAudio(vowel.audio);
+  // Label
+  lipLabel.textContent = data.rounded ? '圓唇（Rounded）' : '展唇（Unrounded）';
+  lipLabel.style.fill = data.rounded ? '#b05070' : '#1a4a6b';
 }
 
-/* ═══════════════════════════════════════════
-   7. DETAIL PANEL
-   ═══════════════════════════════════════════ */
-function populateDetail(vowel) {
-  const empty   = document.getElementById('detail-empty');
-  const content = document.getElementById('detail-content');
-  if (empty)   empty.hidden   = true;
-  if (content) content.hidden = false;
+/* ──────────────────────────────────────────────
+   8. AUDIO PLAYBACK
+   Tries to load from audio/ folder.
+   Shows a visual fallback if file not found.
+   ────────────────────────────────────────────── */
+function playAudio(src, symbol) {
+  audio.pause();
+  audio.src = src;
+  audio.load();
 
-  document.getElementById('detail-symbol').textContent      = vowel.symbol;
-  document.getElementById('detail-name').textContent        = vowel.name;
-  document.getElementById('detail-description').textContent = vowel.description || '暫無說明資料。';
-
-  // Tags
-  const tagsEl = document.getElementById('detail-tags');
-  if (tagsEl) {
-    tagsEl.innerHTML = '';
-    tagsEl.appendChild(makeTag(vowel.height,   'tag-height'));
-    tagsEl.appendChild(makeTag(vowel.backness, 'tag-backness'));
-    tagsEl.appendChild(makeTag(vowel.rounded ? '圓唇' : '展唇',
-                               vowel.rounded ? 'tag-rounded' : 'tag-unrounded'));
-  }
-
-  // Examples
-  const tbody = document.getElementById('detail-examples-body');
-  const noEx  = document.getElementById('detail-no-examples');
-  if (tbody) tbody.innerHTML = '';
-
-  if (vowel.examples && vowel.examples.length > 0) {
-    vowel.examples.forEach(ex => {
-      const tr = document.createElement('tr');
-      tr.innerHTML = `<td>${ex.language}</td><td>${ex.word}</td><td>${ex.ipa}</td><td>${ex.note||''}</td>`;
-      tbody.appendChild(tr);
+  const playPromise = audio.play();
+  if (playPromise !== undefined) {
+    playPromise.catch(() => {
+      // Audio file not found — silent fallback
+      // (user needs to add audio files to audio/ folder)
+      console.info(`音檔未找到：${src}。請將音檔放入 audio/ 資料夾。`);
     });
-    if (noEx)   noEx.hidden = true;
-    if (tbody)  tbody.parentElement.hidden = false;
-  } else {
-    if (noEx)   noEx.hidden = false;
-    if (tbody)  tbody.parentElement.hidden = true;
   }
 }
 
-function makeTag(text, cls) {
-  const span = document.createElement('span');
-  span.className = `detail-tag ${cls}`;
-  span.textContent = text;
-  return span;
-}
-
-/* ═══════════════════════════════════════════
-   8. SIDEBAR & NAV
-   ═══════════════════════════════════════════ */
-function initSidebar() {
-  const sidebar = document.getElementById('sidebar');
-  const toggle  = document.getElementById('sidebar-toggle');
-  const main    = document.getElementById('main-content');
-
-  toggle?.addEventListener('click', () => {
-    const open = sidebar.classList.toggle('open');
-    document.body.classList.toggle('sidebar-collapsed', !open);
-    toggle.setAttribute('aria-label', open ? '收起側欄' : '展開側欄');
+/* ──────────────────────────────────────────────
+   9. INIT — set default neutral tongue position
+   ────────────────────────────────────────────── */
+(function init() {
+  // Default neutral / schwa-like position
+  const neutral = VOWEL_DATA['ə'];
+  animateTongue(neutral);
+  animateLips({ ...neutral,
+    lipRx: 28, lipRy: 10, teethVis: 0,
+    upperLip: 'M 72,122 Q 83,115 100,117 Q 117,115 128,122',
+    lowerLip: 'M 72,122 Q 83,135 100,137 Q 117,135 128,122',
+    rounded: false
   });
-
-  document.querySelectorAll('.nav-btn').forEach(btn => {
-    btn.addEventListener('click', () => {
-      document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
-      document.querySelectorAll('.sidebar-section').forEach(s => s.classList.remove('active'));
-      btn.classList.add('active');
-      const sec = document.getElementById(`sec-${btn.dataset.section}`);
-      if (sec) sec.classList.add('active');
-    });
-  });
-}
-
-/* ═══════════════════════════════════════════
-   9. AUDIO
-   ═══════════════════════════════════════════ */
-const audioPlayer = document.getElementById('audio-player');
-const playBtn     = document.getElementById('play-btn');
-const playWave    = document.getElementById('play-wave');
-
-function setupAudio(src) {
-  if (!audioPlayer) return;
-  audioPlayer.pause();
-  audioPlayer.src = src || '';
-  if (playBtn) playBtn.classList.remove('playing');
-}
-
-function stopAudio() {
-  if (!audioPlayer) return;
-  audioPlayer.pause();
-  audioPlayer.currentTime = 0;
-  if (playBtn) playBtn.classList.remove('playing');
-}
-
-playBtn?.addEventListener('click', () => {
-  if (!audioPlayer.src || audioPlayer.src === window.location.href) return;
-  if (audioPlayer.paused) {
-    audioPlayer.play()
-      .then(() => playBtn.classList.add('playing'))
-      .catch(() => { playBtn.title = '無法播放音檔'; });
-  } else {
-    stopAudio();
-  }
-});
-
-audioPlayer?.addEventListener('ended', () => {
-  if (playBtn) playBtn.classList.remove('playing');
-});
-
-/* ═══════════════════════════════════════════
-   10. INIT
-   ═══════════════════════════════════════════ */
-document.addEventListener('DOMContentLoaded', () => {
-  if (typeof IPA_VOWEL_DATA === 'undefined') {
-    console.error('IPA_VOWEL_DATA not found. Make sure data.js is loaded.');
-    return;
-  }
-
-  drawGrid();
-  renderVowelPoints();
-  initSidebar();
-
-  // Auto-select first vowel for demonstration
-  if (IPA_VOWEL_DATA.vowels.length > 0) {
-    const first = IPA_VOWEL_DATA.vowels.find(v => v.symbol === 'i') || IPA_VOWEL_DATA.vowels[0];
-    selectVowel(first.symbol);
-  }
-});
+  lipLabel.textContent = '（請選擇音標）';
+})();
