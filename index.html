@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>IPA 母音表 — 國際音標母音</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Lora:ital,wght@0,400;0,600;1,400&family=DM+Mono:ital,wght@0,300;0,500;1,300&family=Playfair+Display:ital,wght@0,400;0,700;1,400&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+
+  <!-- ░░ SIDEBAR ░░ -->
+  <aside id="sidebar" class="sidebar open">
+    <button id="sidebar-toggle" class="sidebar-toggle" aria-label="收起側欄">
+      <span class="toggle-icon">◀</span>
+    </button>
+
+    <div class="sidebar-content">
+      <div class="sidebar-header">
+        <span class="sidebar-eyebrow">IPA · VOWELS</span>
+        <h1 class="sidebar-title">國際音標<br /><em>母音</em></h1>
+      </div>
+
+      <nav class="sidebar-nav">
+        <button class="nav-btn active" data-section="intro">簡介</button>
+        <button class="nav-btn" data-section="chart">圖表說明</button>
+        <button class="nav-btn" data-section="terms">術語</button>
+      </nav>
+
+      <section class="sidebar-section active" id="sec-intro">
+        <p>母音（元音）是氣流從肺部通過聲道時，幾乎不受任何阻礙所發出的音。聲帶振動產生基本音高，口腔形狀的改變決定了不同母音的音色。</p>
+        <p>IPA 官方母音梯形以舌頭在口腔中的位置為座標系統，是語音學最核心的參考工具之一。</p>
+        <div class="info-cards">
+          <div class="info-card">
+            <span class="card-icon">↔</span>
+            <div>
+              <strong>前後軸</strong>
+              <span>舌體在口腔中前後的位置</span>
+            </div>
+          </div>
+          <div class="info-card">
+            <span class="card-icon">↕</span>
+            <div>
+              <strong>高低軸</strong>
+              <span>舌體隆起的高度（即開口大小）</span>
+            </div>
+          </div>
+          <div class="info-card">
+            <span class="card-icon">○</span>
+            <div>
+              <strong>唇形</strong>
+              <span>圓唇或展唇（非圓唇）</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="sidebar-section" id="sec-chart">
+        <p>梯形的四個頂點對應口腔的四個極端位置：</p>
+        <div class="corner-desc">
+          <div class="corner-item tl"><span class="ci-sym">i</span><span class="ci-label">高前展唇</span></div>
+          <div class="corner-item tr"><span class="ci-sym">u</span><span class="ci-label">高後圓唇</span></div>
+          <div class="corner-item bl"><span class="ci-sym">a</span><span class="ci-label">低前展唇</span></div>
+          <div class="corner-item br"><span class="ci-sym">ɑ</span><span class="ci-label">低後展唇</span></div>
+        </div>
+        <p>每個位置最多有兩個音標，左側為<span class="tag-unrounded">非圓唇</span>，右側為<span class="tag-rounded">圓唇</span>。</p>
+        <p>點擊任一音標，右側的口腔剖面圖和嘴唇圖將即時更新。</p>
+      </section>
+
+      <section class="sidebar-section" id="sec-terms">
+        <div class="term-group">
+          <h3>高低（開合）</h3>
+          <dl class="term-list">
+            <dt>高 Close</dt><dd>舌頭高，口腔最封閉</dd>
+            <dt>半高 Close-mid</dt><dd>舌頭偏高</dd>
+            <dt>中 Mid</dt><dd>居中位置</dd>
+            <dt>半低 Open-mid</dt><dd>舌頭偏低</dd>
+            <dt>低 Open</dt><dd>舌頭低，口腔最開放</dd>
+          </dl>
+        </div>
+        <div class="term-group">
+          <h3>前後</h3>
+          <dl class="term-list">
+            <dt>前 Front</dt><dd>舌體前移，靠近齒齦</dd>
+            <dt>央 Central</dt><dd>舌體居中</dd>
+            <dt>後 Back</dt><dd>舌體後縮，靠近軟腭</dd>
+          </dl>
+        </div>
+        <div class="term-group">
+          <h3>唇形</h3>
+          <dl class="term-list">
+            <dt>圓唇</dt><dd>嘴唇收圓，如 /u/ /o/ /y/</dd>
+            <dt>展唇</dt><dd>嘴唇向兩側展開，如 /i/ /e/</dd>
+          </dl>
+        </div>
+      </section>
+
+    </div>
+  </aside>
+
+  <!-- ░░ MAIN ░░ -->
+  <main id="main-content" class="main-content">
+
+    <header class="page-header">
+      <div class="header-text">
+        <h2 class="page-title">IPA 母音梯形</h2>
+        <p class="page-subtitle">點擊音標 · 觀察舌位與唇形 · International Phonetic Alphabet — Vowels</p>
+      </div>
+      <div class="header-selected" id="header-selected">
+        <span class="hs-sym" id="hs-sym">—</span>
+        <span class="hs-name" id="hs-name">尚未選擇</span>
+      </div>
+    </header>
+
+    <!-- ── Main workspace ── -->
+    <div class="workspace">
+
+      <!-- LEFT: IPA Trapezoid -->
+      <section class="panel panel-chart" aria-label="IPA 母音梯形圖">
+        <div class="panel-label">母音梯形 Vowel Chart</div>
+        <div class="trapezoid-wrap">
+          <svg id="vowel-svg" viewBox="0 0 480 420" xmlns="http://www.w3.org/2000/svg"
+               role="img" aria-label="IPA 官方母音梯形">
+            <!-- Column header labels -->
+            <text x="100" y="14" text-anchor="middle" class="svg-col-label">前 Front</text>
+            <text x="268" y="14" text-anchor="middle" class="svg-col-label">央 Central</text>
+            <text x="420" y="14" text-anchor="middle" class="svg-col-label">後 Back</text>
+
+            <!-- Grid: trapezoid lines injected by JS for precision -->
+            <g id="svg-grid"></g>
+
+            <!-- Vowel buttons injected by JS -->
+            <g id="vowel-points"></g>
+          </svg>
+        </div>
+        <!-- Row labels on the right side of chart -->
+        <div class="row-labels-wrap" id="row-labels-wrap"></div>
+      </section>
+
+      <!-- RIGHT: Articulatory diagrams -->
+      <section class="panel panel-art" aria-label="發音示意圖">
+
+        <!-- Mouth / lip shape -->
+        <div class="art-block">
+          <div class="art-label">唇形 <span id="lip-tag" class="lip-tag">—</span></div>
+          <div class="lip-container">
+            <svg id="lip-svg" viewBox="0 0 200 160" xmlns="http://www.w3.org/2000/svg">
+              <!-- Face outline -->
+              <ellipse cx="100" cy="80" rx="88" ry="70" fill="var(--face-bg)" stroke="var(--face-stroke)" stroke-width="1.2"/>
+              <!-- Nose hint -->
+              <path d="M 88,38 C 86,48 84,56 85,62 C 87,66 93,68 100,68 C 107,68 113,66 115,62 C 116,56 114,48 112,38"
+                    fill="none" stroke="var(--face-stroke)" stroke-width="1" opacity="0.5"/>
+              <!-- Animated mouth parts -->
+              <path id="mouth-opening" d="" fill="var(--mouth-dark)"/>
+              <path id="upper-lip"     d="" fill="var(--lip-color)" stroke="var(--lip-stroke)" stroke-width="0.8"/>
+              <path id="lower-lip"     d="" fill="var(--lip-color)" stroke="var(--lip-stroke)" stroke-width="0.8"/>
+              <path id="teeth-upper"   d="" fill="var(--teeth-color)" opacity="0.9"/>
+              <path id="teeth-lower"   d="" fill="var(--teeth-color)" opacity="0.9"/>
+              <!-- Idle state -->
+              <text id="lip-idle" x="100" y="90" text-anchor="middle"
+                    font-family="var(--font-mono)" font-size="11" fill="var(--text-muted)">點擊音標</text>
+            </svg>
+          </div>
+        </div>
+
+        <!-- Sagittal section -->
+        <div class="art-block art-block-tongue">
+          <div class="art-label">舌位剖面 Tongue Position</div>
+          <div class="tongue-container">
+            <svg id="tongue-svg" viewBox="0 0 300 280" xmlns="http://www.w3.org/2000/svg">
+
+              <!-- Skull / oral cavity outline -->
+              <path d="M 30,15 C 30,15 250,12 265,14 C 278,16 282,28 280,48
+                       C 278,90 265,155 248,192 C 232,228 205,250 172,260
+                       C 145,267 112,268 84,260 C 58,252 38,236 28,217
+                       C 18,198 20,168 22,138 C 24,108 30,15 30,15 Z"
+                    fill="var(--skull-bg)" stroke="var(--skull-stroke)" stroke-width="1.5"/>
+
+              <!-- Hard palate -->
+              <path d="M 70,22 C 115,18 175,20 215,32 C 235,39 252,56 256,78
+                       C 258,95 250,112 240,124 C 232,133 220,138 212,140"
+                    fill="none" stroke="var(--palate-color)" stroke-width="2.5" stroke-linecap="round"/>
+
+              <!-- Soft palate / velum -->
+              <path d="M 212,140 C 206,150 200,163 198,178 C 196,192 200,204 205,210"
+                    fill="none" stroke="var(--palate-color)" stroke-width="2" stroke-linecap="round"/>
+
+              <!-- Epiglottis -->
+              <path d="M 205,210 C 210,218 208,228 202,235"
+                    fill="none" stroke="var(--palate-color)" stroke-width="1.5" stroke-linecap="round" opacity="0.7"/>
+
+              <!-- Pharynx -->
+              <path d="M 262,95 C 266,140 264,185 258,215 C 252,238 238,252 224,258"
+                    fill="none" stroke="var(--skull-stroke)" stroke-width="1.2" opacity="0.4"/>
+
+              <!-- Lower jaw -->
+              <path d="M 28,217 C 44,252 80,272 118,272 C 152,272 182,260 202,248"
+                    fill="none" stroke="var(--skull-stroke)" stroke-width="1.5"/>
+
+              <!-- TONGUE animated -->
+              <path id="tongue-path" d=""
+                    fill="var(--tongue-fill)" stroke="var(--tongue-stroke)" stroke-width="1.8"/>
+
+              <!-- Tongue apex highlight -->
+              <circle id="tongue-apex" cx="-99" cy="-99" r="5"
+                      fill="var(--accent)" opacity="0" />
+
+              <!-- Side-view lips -->
+              <path d="M 30,108 C 27,118 26,128 27,136 C 28,143 32,148 37,150
+                       C 32,153 28,158 28,165 C 28,173 32,179 38,182"
+                    fill="var(--lip-color)" stroke="var(--lip-stroke)" stroke-width="1"/>
+              <!-- Upper teeth side -->
+              <rect x="30" y="112" width="10" height="16" rx="1.5"
+                    fill="var(--teeth-color)" stroke="var(--skull-stroke)" stroke-width="0.5"/>
+              <!-- Lower teeth side -->
+              <rect x="30" y="152" width="10" height="14" rx="1.5"
+                    fill="var(--teeth-color)" stroke="var(--skull-stroke)" stroke-width="0.5"/>
+
+              <!-- Tongue height marker line -->
+              <line id="height-line" x1="0" y1="0" x2="0" y2="0"
+                    stroke="var(--accent)" stroke-width="1" stroke-dasharray="4,3" opacity="0"/>
+              <!-- Backness marker -->
+              <line id="backness-line" x1="0" y1="0" x2="0" y2="0"
+                    stroke="var(--teal)" stroke-width="1" stroke-dasharray="4,3" opacity="0"/>
+
+              <!-- Idle text -->
+              <text id="tongue-idle" x="155" y="148" text-anchor="middle"
+                    font-family="var(--font-mono)" font-size="12" fill="var(--text-muted)">點擊音標</text>
+            </svg>
+          </div>
+        </div>
+
+        <!-- Info strip -->
+        <div class="vowel-info-strip">
+          <div class="vis-item">
+            <span class="vis-key">高低</span>
+            <span class="vis-val" id="vis-height-val">—</span>
+          </div>
+          <div class="vis-item">
+            <span class="vis-key">前後</span>
+            <span class="vis-val" id="vis-backness-val">—</span>
+          </div>
+          <div class="vis-item">
+            <span class="vis-key">唇形</span>
+            <span class="vis-val" id="vis-rounding-val">—</span>
+          </div>
+          <button class="play-btn" id="play-btn" title="播放發音" disabled>
+            <svg class="play-icon" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+            <span class="play-wave" id="play-wave"><span></span></span>
+          </button>
+        </div>
+
+      </section>
+    </div><!-- /.workspace -->
+
+    <!-- ── Detail strip ── -->
+    <section class="detail-panel" id="detail-panel">
+      <div class="detail-empty" id="detail-empty">
+        <span class="de-icon">◈</span>
+        <span>點擊梯形中的任意音標，查看詳細資訊</span>
+      </div>
+      <div class="detail-content" id="detail-content" hidden>
+        <div class="detail-header">
+          <span class="detail-symbol" id="detail-symbol"></span>
+          <div class="detail-meta">
+            <h3 class="detail-name" id="detail-name"></h3>
+            <div class="detail-tags" id="detail-tags"></div>
+          </div>
+        </div>
+        <div class="detail-body">
+          <div class="detail-desc-block">
+            <h4 class="detail-sub">發音說明</h4>
+            <p id="detail-description"></p>
+          </div>
+          <div class="detail-examples-block">
+            <h4 class="detail-sub">語言範例</h4>
+            <table class="example-table">
+              <thead>
+                <tr><th>語言</th><th>詞彙</th><th>音標</th><th>備注</th></tr>
+              </thead>
+              <tbody id="detail-examples-body"></tbody>
+            </table>
+            <p id="detail-no-examples" class="no-data" hidden>暫無語言範例資料。</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <audio id="audio-player" preload="none"></audio>
+  <script src="data.js"></script>
+  <script src="main.js"></script>
+</body>
+</html>
